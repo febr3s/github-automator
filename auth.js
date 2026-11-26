@@ -17,12 +17,17 @@ export async function getAuthenticatedOctokit() {
     clientType: "oauth-app",
     clientId: CLIENT_ID,
     scopes: ["public_repo", "workflow"], // Scopes needed for fork, edit, Actions, Pages
-    onVerification(verification) {
-      console.log("\n--- ACTION REQUIRED ---");
-      console.log(`1. Open this URL in your browser: ${verification.verification_uri}`);
-      console.log(`2. Enter this code: ${verification.user_code}`);
-      console.log("-----------------------\n");
-    },
+   onVerification(verification) {
+        console.log(`\n--- ACTION REQUIRED ---`);
+        console.log(`1. Open this URL in your browser: ${verification.verification_uri}`);
+        console.log(`2. Enter this code: ${verification.user_code}`);
+        console.log(`-----------------------\n`);
+        // ↓ the new line — machine-readable, parsed by form.js
+        console.log(`::DEVICE_CODE::${JSON.stringify({
+          url: verification.verification_uri,
+          code: verification.user_code,
+        })}`);
+      },
   });
 
   console.log("Requesting device code from GitHub...");
