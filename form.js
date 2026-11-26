@@ -19,7 +19,6 @@ app.get("/", (_req, res) => {
   input { width: 100%; padding: .5rem; margin-top: .25rem; box-sizing: border-box; }
   button { margin-top: 1.5rem; padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  .err { color: #b00020; margin-top: .5rem; }
   hr { margin: 2rem 0; border: 0; border-top: 1px solid #ddd; }
   #auth-panel { display: none; border: 1px solid #ddd; padding: 1rem; margin-top: 1rem; background: #f9f9f9; }
   #auth-panel h3 { margin-top: 0; }
@@ -28,7 +27,7 @@ app.get("/", (_req, res) => {
 </style></head>
 <body>
   <h1>Configure your site</h1>
-  <form method="POST" action="/save">
+  <form id="config-form">
     <label>Site title
       <input name="title" required maxlength="120" placeholder="My Site">
     </label>
@@ -38,12 +37,10 @@ app.get("/", (_req, res) => {
     <label>Description
       <input name="description" maxlength="300" placeholder="Optional">
     </label>
-    <button type="submit">Save &amp; continue</button>
+    <button type="button" id="run-btn">Save &amp; run automation</button>
   </form>
 
   <hr>
-
-  <button id="run-btn" type="button">Run automation</button>
 
   <div id="auth-panel">
     <h3>Authorize on GitHub</h3>
@@ -93,6 +90,18 @@ app.get("/", (_req, res) => {
       logEl.textContent = "";
       authPanel.style.display = "none";
 
+      const formData = new URLSearchParams();
+      for (const el of document.querySelectorAll("#config-form input")) {
+        if (el.value) formData.append(el.name, el.value);
+      }
+      const saveRes = await fetch("/save", { method: "POST", body: formData });
+      if (!saveRes.ok) {
+        appendLog("❌ Save failed: " + (await saveRes.text()));
+        btn.disabled = false;
+        return;
+      }
+      appendLog("✅ Site config saved.");
+
       const res = await fetch("/api/run", { method: "POST" });
       if (!res.ok) {
         appendLog("❌ " + (await res.text()));
@@ -125,7 +134,7 @@ app.post("/save", async (req, res) => {
   const { title, tagline, description } = req.body;
 
   if (!title || !title.trim()) {
-    return res.status(400).send("Title is required. <a href='/'>Go back</a>");
+    return res.status(400).send("Title is required.");
   }
 
   const config = {
@@ -135,17 +144,12 @@ app.post("/save", async (req, res) => {
   };
 
   await fs.writeFile("site-config.json", JSON.stringify(config, null, 2), "utf8");
-
-  res.send(`<!doctype html><html><body style="font-family:system-ui;max-width:480px;margin:3rem auto">
-    <h1>✅ Saved</h1>
-    <p>You can close this tab. The automation will continue in your terminal.</p>
-  </body></html>`);
+  res.json({ ok: true });
 });
 
 let running = false;
 
 app.post("/api/run", (req, res) => {
-  // --- Cheap CSRF guard: reject requests not originating from localhost ---
   const origin = req.headers.origin;
   if (origin && !/^http:\/\/(localhost|127\.0\.0\.1):/.test(origin)) {
     return res.status(403).send("Forbidden origin");
@@ -166,14 +170,14 @@ app.post("/api/run", (req, res) => {
   };
 
   const child = spawn("node", ["automate.js"], { cwd: __dirname });
-  child.stdout.setEncoding("utf8");   // ← handles multi-byte chars at chunk boundaries
+  child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
 
   let buffer = "";
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
     const lines = buffer.split("\n");
-    buffer = lines.pop();             // keep any partial last line
+    buffer = lines.pop();
     for (const line of lines) {
       if (line.startsWith("::DEVICE_CODE::")) {
         const payload = JSON.parse(line.slice("::DEVICE_CODE::".length));
