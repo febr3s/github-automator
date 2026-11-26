@@ -174,9 +174,22 @@ async function main() {
   console.log(`::SITE_URL::${JSON.stringify({ url: siteUrl })}`);
 
   // CSV edit, when ready:
-  // console.log("Patching data.csv...");
-  // await updateFile(octokit, forkOwner, forkRepo, "data.csv",
-  //   "id,name,value\n1,new_entry,100\n2,another,200", "Update data.csv via API");
+  // --- Upload CSV (if one was provided) ---
+  console.log("Uploading books CSV...");
+  try {
+    const csvContent = await fs.readFile("uploaded-books.csv", "utf8");
+    await updateFile(octokit, forkOwner, forkRepo,
+      "assets/data/books_zotero.csv",
+      csvContent,
+      "Update books CSV via API"
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      console.log("  ↪️ No CSV uploaded, skipping.");
+    } else {
+      throw error;
+    }
+  }
 }
 
 main().catch(err => {

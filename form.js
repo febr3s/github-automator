@@ -4,11 +4,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import multer from "multer";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
 app.use(express.urlencoded({ extended: true }));
+
+const upload = multer({ storage: multer.memoryStorage() });
 
 app.get("/", (_req, res) => {
   res.send(`<!doctype html>
@@ -36,6 +39,9 @@ app.get("/", (_req, res) => {
     </label>
     <label>Description
       <input name="description" maxlength="300" placeholder="Optional">
+    </label>
+    <label>Books CSV
+      <input type="file" name="csv" accept=".csv,text/csv">
     </label>
     <button type="button" id="run-btn">Save &amp; run automation</button>
   </form>
@@ -101,24 +107,31 @@ app.get("/", (_req, res) => {
     };
 
     btn.onclick = async () => {
-      btn.disabled = true;
-      logEl.textContent = "";
-      authPanel.style.display = "none";
-      siteReady.style.display = "none";
+  btn.disabled = true;
+  logEl.textContent = "";
+  authPanel.style.display = "none";
+  siteReady.style.display = "none";
 
-      const formData = new URLSearchParams();
-      for (const el of document.querySelectorAll("#config-form input")) {
-        if (el.value) formData.append(el.name, el.value);
-      }
-      const saveRes = await fetch("/save", { method: "POST", body: formData });
-      if (!saveRes.ok) {
-        appendLog("❌ Save failed: " + (await saveRes.text()));
-        btn.disabled = false;
-        return;
-      }
-      appendLog("✅ Site config saved.");
+  // 1. Save the form (including the CSV file) via multipart
+  const fd = new FormData();
+  for (const el of document.querySelectorAll("#config-form input")) {
+    if (el.type === "file") {
+      if (el.files && el.files[0]) fd.append(el.name, el.files[0]);
+    } else if (el.value) {
+      fd.append(el.name, el.value);
+    }
+  }
+  const saveRes = await fetch("/save", { method: "POST", body: fd });
+  if (!saveRes.ok) {
+    appendLog("❌ Save failed: " + (await saveRes.text()));
+    btn.disabled = false;
+    return;
+  }
+  appendLog("✅ Site config saved.");
 
-      const res = await fetch("/api/run", { method: "POST" });
+  // 2. Run automation (unchanged)
+  const res = await fetch("/api/run", { method: "POST" });
+  // ... rest unchanged ...
       if (!res.ok) {
         appendLog("❌ " + (await res.text()));
         btn.disabled = false;
@@ -146,11 +159,18 @@ app.get("/", (_req, res) => {
 </body></html>`);
 });
 
-app.post("/save", async (req, res) => {
+app.post("/save", upload.single("csv"), async (req, res) => {
   const { title, tagline, description } = req.body;
 
   if (!title || !title.trim()) {
     return res.status(400).send("Title is required.");
+  }
+
+  // Size check BEFORE writing anything
+  if (req.file && req.file.size > 1_000_000) {
+    return res.status(413).send(
+      "CSV is larger than 1 MB. GitHub's Contents API rejects files that big — see notes."
+    );
   }
 
   const config = {
@@ -160,6 +180,12 @@ app.post("/save", async (req, res) => {
   };
 
   await fs.writeFile("site-config.json", JSON.stringify(config, null, 2), "utf8");
+
+  if (req.file) {
+    await fs.writeFile("uploaded-books.csv", req.file.buffer);
+    console.log(`📄 CSV saved locally (${req.file.size} bytes, original: ${req.file.originalname})`);
+  }
+
   res.json({ ok: true });
 });
 
