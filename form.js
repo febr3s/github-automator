@@ -50,14 +50,24 @@ app.get("/", (_req, res) => {
   </div>
 
   <pre id="log"></pre>
-
+  <div id="site-ready" style="display:none; border:1px solid #4caf50; background:#e8f5e9; padding:1rem; margin-top:1rem; border-radius:4px;">
+    <h3 style="margin-top:0; color:#2e7d32;">🌐 Your site</h3>
+    <p style="margin-bottom:.5rem;">It should be available shortly at:<br>
+      <a id="site-url" href="#" target="_blank" rel="noopener" style="font-size:1.1em; word-break:break-all;"></a>
+    </p>
+    <p style="margin-bottom:0; font-size:.85em; color:#555;">
+      GitHub Pages typically takes 1–3 minutes to deploy after the workflow runs.
+      If you see a 404, wait a bit and refresh.
+    </p>
+  </div>
   <script>
     const btn       = document.getElementById("run-btn");
     const logEl     = document.getElementById("log");
     const authPanel = document.getElementById("auth-panel");
     const authUrl   = document.getElementById("auth-url");
     const authCode  = document.getElementById("auth-code");
-
+    const siteReady = document.getElementById("site-ready");
+    const siteUrlEl = document.getElementById("site-url");
     const appendLog = (s) => {
       logEl.textContent += s + "\\n";
       logEl.scrollTop = logEl.scrollHeight;
@@ -82,6 +92,11 @@ app.get("/", (_req, res) => {
           appendLog("❌ " + ev.message);
           btn.disabled = false;
           break;
+        case "site_url":
+          siteUrlEl.href = ev.url;
+          siteUrlEl.textContent = ev.url;
+          siteReady.style.display = "block";
+          break;
       }
     };
 
@@ -89,6 +104,7 @@ app.get("/", (_req, res) => {
       btn.disabled = true;
       logEl.textContent = "";
       authPanel.style.display = "none";
+      siteReady.style.display = "none";
 
       const formData = new URLSearchParams();
       for (const el of document.querySelectorAll("#config-form input")) {
@@ -182,6 +198,9 @@ app.post("/api/run", (req, res) => {
       if (line.startsWith("::DEVICE_CODE::")) {
         const payload = JSON.parse(line.slice("::DEVICE_CODE::".length));
         send({ type: "auth_required", ...payload });
+      } else if (line.startsWith("::SITE_URL::")) {                  // ← ADD
+        const payload = JSON.parse(line.slice("::SITE_URL::".length));
+        send({ type: "site_url", ...payload });                      // ← ADD
       } else {
         send({ type: "log", message: line });
       }

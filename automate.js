@@ -38,7 +38,7 @@ async function updateFile(octokit, owner, repo, path, newContent, commitMessage)
 async function patchFile(octokit, owner, repo, path, transformFn, commitMessage) {
   const { data: current } = await octokit.rest.repos.getContent({ owner, repo, path });
   if (Array.isArray(current)) throw new Error(`${path} is a directory, not a file`);
-
+  
   const oldText = Buffer.from(current.content, "base64").toString("utf8");
   const newText = transformFn(oldText);
   if (newText === oldText) {
@@ -167,7 +167,11 @@ async function main() {
     return out;
   },
   "Update _config.yml from site-config.json"
-);
+  );
+
+  // --- Announce the Pages URL for the form to display ---
+  const siteUrl = `https://${forkOwner}.github.io/${forkRepo}/`;
+  console.log(`::SITE_URL::${JSON.stringify({ url: siteUrl })}`);
 
   // CSV edit, when ready:
   // console.log("Patching data.csv...");
