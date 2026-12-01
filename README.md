@@ -1,32 +1,34 @@
 # GitHub Automator
 
-GitHub Automator is a small Node.js script that uses GitHub's device OAuth flow to authenticate with Octokit, fork a repository, and update a file in the fork through the GitHub API.
+GitHub Automator is a Node.js tool that uses GitHub's OAuth device flow and Octokit to automate creation of a configured Jekyll site:
 
-The current automation:
-
-1. Authenticates the GitHub account.
-2. Forks `RivoLink/leaf`.
-3. Waits five seconds for the fork to be provisioned.
-4. Creates or updates `config.yml` in the fork.
+1. Collect site settings and an optional CSV through a local web form.
+2. Authenticate with GitHub.
+3. Find or create a fork of `morelrep/morel-no-code-generator-dev`.
+4. Enable GitHub Actions and configure GitHub Pages to use Actions.
+5. Update `_config.yml` in the fork.
+6. Upload an optional CSV to `assets/data/books_zotero.csv`.
+7. Return the generated GitHub Pages URL.
 
 ## Requirements
 
 - Node.js 18 or newer
 - npm
 - A GitHub account
-- A GitHub OAuth application with **device flow** enabled
+- A GitHub OAuth App with the OAuth device flow enabled
+- Permission to create forks and modify repositories and workflows
 
-## 1. Create a GitHub OAuth application
+## Create a GitHub OAuth App
 
 1. Open **GitHub → Settings → Developer settings → OAuth Apps**.
 2. Select **New OAuth App**.
-3. Fill in the application details and homepage URL.
-4. Enable OAuth device flow for the application.
-5. Copy the **Client ID**.
+3. Enter an application name and homepage URL.
+4. Enable **OAuth device flow**.
+5. Copy the generated Client ID.
 
-The callback URL is not used by this script because authentication uses GitHub's OAuth device flow.
+The callback URL is not used because authentication uses GitHub's device flow.
 
-## 2. Install the project
+## Install
 
 ```bash
 git clone https://github.com/febr3s/github-automator.git
@@ -34,7 +36,7 @@ cd github-automator
 npm install
 ```
 
-## 3. Configure authentication
+## Configure authentication
 
 Create a local `.env` file:
 
@@ -42,68 +44,131 @@ Create a local `.env` file:
 cp env.example .env
 ```
 
-Set the OAuth application's client ID:
+Add the OAuth application's Client ID:
 
 ```dotenv
 GITHUB_CLIENT_ID=your_github_oauth_client_id
 ```
 
-Keep `.env` private. It is included in `.gitignore` and should not be committed to Git.
+`.env` is ignored by Git and must not be committed.
 
-## 4. Customize the automation
+## Run the web form
 
-Open `automate.js` and change the source repository:
-
-```javascript
-const ORIGINAL_OWNER = "RivoLink";
-const ORIGINAL_REPO = "leaf";
-```
-
-You can also change the file and content written to the fork:
-
-```javascript
-const newConfigContent = "version: 2\n# ... your new config data ...";
-
-await updateFile(
-  octokit,
-  forkOwner,
-  forkRepo,
-  "config.yml",
-  newConfigContent,
-  "Update config.yml via API"
-);
-```
-
-`updateFile()` creates the file when it does not exist or updates it using the file's current SHA when it does exist.
-
-## 5. Run the automation
+Start the local form:
 
 ```bash
-node automate.js
+node form.js
 ```
 
-The script prints a verification URL and a one-time code. Open the URL in a browser, enter the code, and approve the requested permissions.
+Open the displayed `http://localhost:<port>` address. The server binds to `127.0.0.1`, so it is available only through the local machine.
 
-After authentication, the script forks the configured repository. It then creates or updates `config.yml` in the newly forked repository.
+### 1. Enter site settings
 
-Example output:
+The form collects:
 
-```text
-Requesting device code from GitHub...
+- Required site title
+- Optional tagline
+- Optional description
+- Optional Zotero-style CSV
 
---- ACTION REQUIRED ---
-1. Open this URL in your browser: https://github.com/login/device
-2. Enter this code: ABCD-EFGH
------------------------
+The configuration is saved to `site-config.json`.
 
-✅ Authentication successful!
-Forking RivoLink/leaf...
-✅ Fork created: your-user/leaf
+### 2. Run the automation
+
+Select **Save & run automation**. The browser:
+
+1. Saves `site-config.json`.
+2. Optionally saves the uploaded CSV as `uploaded-books.csv`.
+3. Starts `node automate.js`.
+4. Displays the GitHub verification URL and device code.
+5. Streams automation progress through Server-Sent Events.
+
+Complete GitHub authorization before the device code expires.
+
+## Automation details
+
+`automate.js`:
+
+- Loads `site-config.json`.
+- Authenticates through the OAuth device flow.
+- Checks whether the authenticated account already has a fork of `morelrep/morel-no-code-generator-dev`.
+- Creates the fork if needed.
+- Enables repository-level GitHub Actions permissions.
+- Enables any workflows disabled by fork restrictions or manually.
+- Creates or updates the repository's GitHub Pages configuration using the GitHub Actions build type.
+- Patches `_config.yml` with values from `site-config.json`.
+- Sets `baseurl` to `/<fork-repository>`.
+- Optionally uploads `uploaded-books.csv` to `assets/data/books_zotero.csv`.
+- Prints the resulting GitHub Pages URL.
+
+If no existing fork is detected, the script waits briefly before continuing.
+
+## CSV upload
+
+The form accepts `.csv` files and files with the `text/csv` MIME type.
+
+The following limits apply:
+
+- Maximum uploaded file size: 1 MB
+- GitHub API files larger than approximately 1 MB may be rejected
+- CSV content is written to `uploaded-books.csv` and then uploaded through GitHub's Contents API
+- If no CSV is selected, the automation skips the upload
+- If `uploaded-books.csv` already exists locally and no new file is selected, it may still be uploaded
+
+Remove `uploaded-books.csv` before running if an old CSV must not be reused.
+
+## YAML configuration
+
+The automation iterates over the keys in `site-config.json` and patches matching keys in `_config.yml`.
+
+Values are rendered according to these rules:
+
+- Simple alphanumeric values containing only letters, numbers, `_`, `-`, `/`, or `.` are left unquoted.
+- Values containing spaces, punctuation, or quotes are safely quoted for YAML.
+- `baseurl` is always set to `"/<fork-repository>"`.
+
+For example:
+
+```json
+{
+  "title": "My Site",
+  "tagline": "A short description"
+}
 ```
+
+Produces YAML similar to:
+
+```yaml
+title: "My Site"
+tagline: "A short description"
+baseurl: "/morel-no-code-generator-dev"
+```
+
+For simple string fields, adding a field generally requires updating `form.js`:
+
+1. Add an HTML input with a `name`.
+2. Destructure the field from `req.body`.
+3. Add it to the `config` object.
+4. Optionally trim and validate it.
+
+A simple optional field follows this pattern:
+
+```javascript
+const { title, tagline, description, author } = req.body;
+
+const config = {
+  title: title.trim(),
+  ...(tagline && { tagline: tagline.trim() }),
+  ...(description && { description: description.trim() }),
+  ...(author && { author: author.trim() }),
+};
+```
+
+The HTML name and JavaScript key must match exactly.
 
 ## Verify authentication
 
-To test the OAuth setup without forking or modifying a repository:
+Test the OAuth configuration without running the automation:
 
 ```bash
 node test-auth.js
@@ -111,213 +176,88 @@ node test-auth.js
 
 A successful test prints the authenticated GitHub username.
 
-To check that the JavaScript dependencies load:
+Test whether the JavaScript dependencies load:
 
 ```bash
 node test.js
 ```
 
-## Requested permissions
+## Requested OAuth scopes
 
-The script requests these OAuth scopes:
+The automation requests:
 
-- `public_repo` — fork and modify public repositories
-- `workflow` — manage workflow files
+- `public_repo` — create or access public forks and modify repository contents
+- `workflow` — enable and manage workflows
 
-Private repository access and organization restrictions depend on the OAuth application's permissions and your GitHub account settings.
+The OAuth application, GitHub account, organization policies, repository rules, and branch protections determine which operations are ultimately allowed.
 
 ## Project files
 
-- `auth.js` — loads `.env` and creates an authenticated Octokit instance using GitHub device OAuth.
-- `automate.js` — forks the configured repository and updates `config.yml` in the fork.
-- `test-auth.js` — verifies authentication and prints the logged-in username.
-- `test.js` — checks that Octokit and OAuth device authentication imports work.
+- `auth.js` — loads `.env` and creates an Octokit instance with GitHub device OAuth.
+- `automate.js` — manages the fork, Actions, Pages, `_config.yml`, and CSV upload.
+- `form.js` — provides the local web form and executes the automation as a child process.
+- `test-auth.js` — verifies that GitHub authentication works.
+- `test.js` — verifies that Octokit dependencies import successfully.
 - `env.example` — example environment configuration.
+- `site-config.json` — generated site configuration.
+- `uploaded-books.csv` — optional locally saved CSV.
+- `.gitignore` — excludes local secrets and generated files.
 
 ## Troubleshooting
 
 ### `GITHUB_CLIENT_ID is not set`
 
-Make sure `.env` exists in the repository root and contains:
+Ensure `.env` exists and contains:
 
 ```dotenv
-GITHUB_CLIENT_ID=your_github_ooauth_client_id
+GITHUB_CLIENT_ID=your_github_oauth_client_id
 ```
 
-### Device verification expires
+### The device verification code expires
 
-Run `node automate.js` again and complete the browser verification promptly.
+Run `node form.js` again or rerun `node automate.js`, then complete authorization promptly.
 
-### Repository fork already exists
+### The fork already exists
 
-Creating a fork for a repository that has already been forked may return the existing fork or require choosing a fork destination.
+The script checks for an existing fork in the authenticated account and reuses it instead of creating a duplicate.
 
-### Fork is not ready immediately
+### The fork is not ready
 
-Although the script waits five seconds, larger or newly created repositories may take longer to become available through the API. Increase the delay or add a readiness check if necessary.
+Fork propagation can take longer than the short built-in wait. Wait and rerun the automation if GitHub reports that the repository or files are not available yet.
 
-### Permission denied when updating a file
+### Actions or Pages permission errors
 
 Confirm that:
 
-- the OAuth device flow approval granted the required scopes;
-- you can write to the fork;
-- organization policies allow the OAuth application;
-- the target fork is not restricted by branch protections or repository rules.
+- The OAuth approval granted `public_repo` and `workflow`.
+- Your account can create forks and modify repository settings.
+- Organization policies allow OAuth application access.
+- GitHub Actions is permitted for the repository.
+- Repository rules or branch protections do not block file updates.
 
-<!-- add to readme -->
+### `_config.yml` was not changed
 
-Adding a field to `form.js` means touching **three places in the same file**. Nothing in `automate.js` needs to change for a simple string field, because the transform iterates over whatever keys are in `site-config.json`. Here's the mental model, then a worked example.
+Verify that the file exists in the fork and that `site-config.json` contains the expected keys.
 
-### The three touch points
+### The CSV was rejected
 
-Every field has a lifecycle:
+Confirm that:
 
-```
-HTML <input name="x">  →  req.body.x  →  config.x  →  site-config.json
-    ①input               ②destructure    ③object literal
-```
+- The file is 1 MB or smaller.
+- `assets/data/books_zotero.csv` is writable.
+- GitHub Pages and the target repository remain accessible.
+- The OAuth account has repository write permission.
 
-Miss any one and the field either doesn't appear, or appears as `undefined` in the JSON.
+## Security considerations
 
----
-
-### Worked example: adding an `author` field
-
-**① The HTML input** — inside the `<form>`, alongside the existing fields:
-
-```html
-<label>Author
-  <input name="author" maxlength="120" placeholder="Your name">
-</label>
-```
-
-Note the `name="author"` — that's the contract. It becomes the key in `req.body`.
-
-**② Destructure in the POST handler:**
-
-```javascript
-app.post("/save", async (req, res) => {
-  const { title, tagline, description, author } = req.body;   // ← add author
-  // ...
-```
-
-**③ Add it to the config object:**
-
-```javascript
-const config = {
-  title: title.trim(),
-  ...(tagline && { tagline: tagline.trim() }),
-  ...(description && { description: description.trim() }),
-  ...(author && { author: author.trim() }),                   // ← add this
-};
-```
-
-That's the whole change. Run `node form.js`, submit, and `site-config.json` will contain `"author": "..."` if you filled it in. Then `node automate.js` will write `author: "..."` (quoted, since it contains a space) into `_config.yml`.
-
----
-
-### The pattern, generically
-
-For **any new optional string field** named `foo`:
-
-```javascript
-// ② destructure
-const { title, tagline, description, foo } = req.body;
-
-// ③ conditional spread
-...(foo && { foo: foo.trim() }),
-```
-
-The `...(foo && { foo: foo.trim() })` idiom means: *if `foo` is non-empty, include it; otherwise omit the key entirely.* Omitting is better than writing `"foo": ""`, because an empty key in `_config.yml` can override a template default. `setYamlKey` in `automate.js` will then only touch keys that are actually present in the JSON.
-
-For a **required field** (like `title` already is), add validation in step ②-ish:
-
-```javascript
-if (!foo || !foo.trim()) {
-  return res.status(400).send("Foo is required. <a href='/'>Go back</a>");
-}
-```
-
-And include it unconditionally in the object:
-
-```javascript
-foo: foo.trim(),
-```
-
----
-
-### What about non-string fields?
-
-Three cases come up, each with a small tweak:
-
-**Numbers** — HTML inputs are always strings, so convert on save:
-
-```html
-<input name="port" type="number" min="1" max="65535" value="4000">
-```
-
-```javascript
-const port = Number(req.body.port);
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  return res.status(400).send("Port must be 1–65535. <a href='/'>Go back</a>");
-}
-// ...
-...(req.body.port && { port }),
-```
-
-**Booleans** — use a checkbox:
-
-```html
-<label>
-  <input type="checkbox" name="show_drafts" value="true"> Show drafts
-</label>
-```
-
-An unchecked checkbox **is not sent at all** in `req.body`, so:
-
-```javascript
-show_drafts: req.body.show_drafts === "true",
-```
-
-**Fields that shouldn't go straight to `_config.yml`** — for example, you might want a "theme" dropdown whose value you transform (e.g. `minima` → `jekyll-theme-minima`). Keep the raw value in `site-config.json` and do the transformation in `automate.js`'s transform:
-
-```javascript
-// site-config.json contains: { "theme": "minima" }
-// transform in automate.js:
-if (siteConfig.theme) {
-  out = setYamlKey(out, "theme", `jekyll-theme-${siteConfig.theme}`);
-}
-```
-
-That way `form.js` stays dumb (it just collects and saves), and `automate.js` stays the only place that knows how Jekyll wants its values formatted.
-
----
-
-### How quoting is handled in `automate.js`
-
-You don't need to worry about it in `form.js`. The transform has this line:
-
-```javascript
-const rendered = /^[a-zA-Z0-9_\-\/\.]+$/.test(value) && !value.startsWith("/")
-  ? value
-  : `"${value.replace(/"/g, '\\"')}"`;
-```
-
-It quotes anything with a space, colon, comma, or other non-trivial character — so `author: "Jane Doe"` comes out correct, and `baseurl: "/repo"` stays quoted as expected. Plain single-word values like `theme: minima` are left unquoted. Escaped quotes inside values are handled. You never touch this logic when adding fields.
-
----
-
-### Checklist for each new field
-
-- [ ] `<input name="…">` in the HTML (or `<select>`, `<textarea>`, `<input type="checkbox">`)
-- [ ] Destructure from `req.body`
-- [ ] Add to the `config` object (with `...(x && …)` if optional, plain if required)
-- [ ] Validation message if required or has constraints
-- [ ] No change needed in `automate.js` for a simple string field
-
-### One gotcha to keep in mind
-
-The **`name` attribute** in HTML and the **key you destructure** in JS must match exactly. `name="twitter_handle"` in HTML requires `const { twitter_handle } = req.body;` — a mismatch (`twitterHandle`) silently produces `undefined`, which then falls out of the conditional spread, so the field simply doesn't appear in `site-config.json` with no error. If a field "isn't saving," check that first.
-
-Want me to hand you a full `form.js` with a couple of extra example fields (an `author` text field, an `email` field with basic validation, and a `theme` dropdown) so you have a template to trim from?
+- Keep `.env`, the OAuth Client ID, and any resulting GitHub credentials private.
+- Never log or commit OAuth tokens.
+- The automation currently has no persistent token store or refresh-token mechanism; the OAuth token is used only for the running process.
+- The form process keeps the OAuth device code in memory while authorization is in progress.
+- The local form binds to `127.0.0.1`, but `/save` and `/api/run` are intended for trusted local use and do not implement end-user authentication.
+- The `/api/run` origin check and in-process run lock are limited protections, not authentication.
+- Do not expose the form or automation endpoints directly to the public internet.
+- Concurrent runs are prevented only within the same Node.js process.
+- The automation uses OAuth scopes that can read and modify public repositories and manage workflows. Run it only from a trusted machine and with an account you control.
+- CSV uploads are currently subject mainly to a size limit and MIME/file selection checks. Treat uploaded content as untrusted data and add strict CSV parsing, type validation, and escaping before accepting files from untrusted users.
+- Before deploying outside localhost, add authenticated user sessions, CSRF protection, stronger upload validation, rate limiting, secure secret storage, and appropriate network isolation.
